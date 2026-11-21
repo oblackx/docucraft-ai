@@ -192,7 +192,7 @@ MIT License – see [LICENSE](LICENSE) for details.
 
 ## 👤 Author
 
-**Mohamed Amine ELBOUHALI**  
-Computer Engineering Student @ EMSI Marrakech  
+**Mohammed Amine ELBOUHALI**  
+Computer Engineering Student | Full-Stack & AI/RAG Developer  
 GitHub: [@oblackx](https://github.com/oblackx)  
-Email: mohamed.amine.elbouhali@emsi.ma
+Email: amineelbouhali6@gmail.com
