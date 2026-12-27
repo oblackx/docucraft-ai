@@ -95,8 +95,8 @@ docucraft config --set-provider anthropic --set-model claude-3-5-sonnet-20241022
 - **Python**: `requirements.txt`, `pyproject.toml`, `setup.py`, `setup.cfg`
 - **Node.js**: `package.json`, `package-lock.json`, `yarn.lock`, `pnpm-lock.yaml`
 - **PHP**: `composer.json`, `composer.lock`
-- **Rust**: `Cargo.toml`, `Cargo.lock`
-- **Go**: `go.mod`, `go.sum`
+- **Rust**: `Cargo.toml`, `Cargo.lock` (planned — see #1)
+- **Go**: `go.mod`, `go.sum` (planned — see #1)
 - **Java**: `pom.xml`, `build.gradle`, `build.gradle.kts`
 - **Ruby**: `Gemfile`, `Gemfile.lock`
 - **Swift**: `Package.swift`
@@ -189,7 +189,7 @@ mypy src/
 
 We welcome contributions! DocuCraft is beginner-friendly and `good first issue` issues are open to anyone.
 
-See [CONTRIBUTING.md](CONTRIBUTING.md) for the setup guide (`pip install -e ".[dev]"`), how to run `ruff check .`, `ruff format --check .`, `mypy src/`, and `pytest`, branch/PR conventions, and how to add a new README template or dependency parser.
+See [CONTRIBUTING.md](CONTRIBUTING.md) for the setup guide (`pip install -e ".[dev]"`), how to run `ruff check .`, `ruff format --check .`, `mypy src/`, and `pytest`, branch/PR conventions, and how to add a new README template or dependency parser. [Good first issues](https://github.com/oblackx/docucraft-ai/issues?q=is%3Aopen+label%3A%22good+first+issue%22) are open to anyone.
 
 Please also read our [Code of Conduct](CODE_OF_CONDUCT.md).
 
