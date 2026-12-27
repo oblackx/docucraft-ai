@@ -185,6 +185,16 @@ mypy src/
 
 ---
 
+## 🤝 Contributing
+
+We welcome contributions! DocuCraft is beginner-friendly and `good first issue` issues are open to anyone.
+
+See [CONTRIBUTING.md](CONTRIBUTING.md) for the setup guide (`pip install -e ".[dev]"`), how to run `ruff check .`, `ruff format --check .`, `mypy src/`, and `pytest`, branch/PR conventions, and how to add a new README template or dependency parser.
+
+Please also read our [Code of Conduct](CODE_OF_CONDUCT.md).
+
+---
+
 ## ⚠️ Troubleshooting
 
 **Windows console emoji errors (`UnicodeEncodeError: 'charmap' codec`):**
