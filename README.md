@@ -1,6 +1,7 @@
 # DocuCraft AI
 
-[![Python](https://img.shields.io/badge/Python-3.10%2B-blue?logo=python&logoColor=white)](https://python.org)
+[![Python](https://img.shields.io/badge/Python-%3E%3D3.11-blue?logo=python&logoColor=white)](https://python.org)
+[![CI](https://github.com/oblackx/docucraft-ai/actions/workflows/ci.yml/badge.svg?branch=master)](https://github.com/oblackx/docucraft-ai/actions/workflows/ci.yml?query=branch%3Amaster)
 [![License](https://img.shields.io/badge/License-MIT-green)](LICENSE)
 [![Version](https://img.shields.io/badge/Version-0.1.0-informational)](https://github.com/oblackx/docucraft-ai)
 
@@ -180,6 +181,20 @@ ruff format .
 
 # Type check
 mypy src/
+```
+
+---
+
+## ⚠️ Troubleshooting
+
+**Windows console emoji errors (`UnicodeEncodeError: 'charmap' codec`):**
+DocuCraft uses emoji in its Rich terminal output. On Windows consoles using the legacy `cp1252` code page, this can fail. Fix it with:
+
+```powershell
+# PowerShell / cmd
+set PYTHONIOENCODING=utf-8
+# or switch the console to UTF-8
+chcp 65001
 ```
 
 ---
