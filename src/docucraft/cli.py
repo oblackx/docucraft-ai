@@ -247,6 +247,12 @@ def scan(
         bool,
         typer.Option("--json", "-j", help="Output scan results as JSON"),
     ] = False,
+    exclude: Annotated[
+        list[str] | None,
+        typer.Option(
+            "--exclude", help="Skip a name or project-relative glob. Repeat for more patterns."
+        ),
+    ] = None,
 ) -> None:
     """Scan a codebase and display structure/statistics."""
     settings.project_root = path
@@ -259,7 +265,7 @@ def scan(
         transient=True,
     ) as progress:
         task = progress.add_task("Scanning codebase...", total=None)
-        scan_result = scan_codebase(path)
+        scan_result = scan_codebase(path, exclude=tuple(exclude or ()))
         progress.update(
             task, description=f"[green]✓[/green] Scanned {scan_result.total_files} files"
         )

@@ -1,5 +1,6 @@
 """Tests for CLI output-path containment (path traversal rejection)."""
 
+import json
 from pathlib import Path
 
 from typer.testing import CliRunner
@@ -35,3 +36,23 @@ def test_generate_output_inside_root_writes_file(tmp_path: Path) -> None:
     assert result.exit_code == 0, result.output
     assert out.exists()
     assert out.read_text(encoding="utf-8").strip()
+
+
+def test_scan_repeatable_exclude(tmp_path: Path) -> None:
+    """Exclude files and prune matching directories for this invocation only."""
+    included = ("app.js", "src/app.min.js", "src/vendor-old/lib.js")
+    for name in (*included, "node_modules/pkg.js"):
+        path = tmp_path / name
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text("export default 1;", encoding="utf-8")
+
+    args = ["scan", str(tmp_path), "--json"]
+    result = runner.invoke(app, [*args, "--exclude", "*.min.js", "--exclude", "src/vendor-*"])
+    assert result.exit_code == 0, result.output
+    report = json.loads(result.output)
+    assert report["total_files"] == 1
+    assert report["directory_structure"].strip() == "src/"
+
+    unfiltered = runner.invoke(app, args)
+    assert unfiltered.exit_code == 0, unfiltered.output
+    assert json.loads(unfiltered.output)["total_files"] == len(included)
