@@ -9,13 +9,18 @@ from docucraft.cli import app
 runner = CliRunner()
 
 
+def _output_text(result) -> str:
+    """Collapse whitespace so terminal-width wrapping can't break assertions."""
+    return " ".join(result.output.split())
+
+
 def test_generate_output_escaping_root_is_rejected(tmp_path: Path) -> None:
     """generate -o pointing outside the project root must exit with an error."""
     outside = tmp_path.parent / "outside_root.md"
     result = runner.invoke(app, ["generate", str(tmp_path), "-o", str(outside)])
 
     assert result.exit_code == 1
-    assert "escapes the project root" in result.output
+    assert "escapes the project root" in _output_text(result)
     assert not outside.exists()
 
 
@@ -24,7 +29,7 @@ def test_generate_output_to_directory_is_rejected(tmp_path: Path) -> None:
     result = runner.invoke(app, ["generate", str(tmp_path), "-o", str(tmp_path)])
 
     assert result.exit_code == 1
-    assert "is a directory, not a file" in result.output
+    assert "is a directory, not a file" in _output_text(result)
 
 
 def test_generate_output_inside_root_writes_file(tmp_path: Path) -> None:

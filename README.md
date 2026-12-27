@@ -187,7 +187,7 @@ mypy src/
 
 ## 🤝 Contributing
 
-We welcome contributions! DocuCraft is beginner-friendly and `good first issue` issues are open to anyone.
+We welcome contributions! DocuCraft is beginner-friendly and `good first issue` issues.
 
 See [CONTRIBUTING.md](CONTRIBUTING.md) for the setup guide (`pip install -e ".[dev]"`), how to run `ruff check .`, `ruff format --check .`, `mypy src/`, and `pytest`, branch/PR conventions, and how to add a new README template or dependency parser. [Good first issues](https://github.com/oblackx/docucraft-ai/issues?q=is%3Aopen+label%3A%22good+first+issue%22) are open to anyone.
 
