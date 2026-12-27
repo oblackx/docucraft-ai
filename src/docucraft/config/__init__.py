@@ -1,11 +1,19 @@
 """Configuration module for DocuCraft AI."""
 
-from docucraft.config.settings import settings, Settings, LLMSettings, ScannerSettings, GeneratorSettings
+from docucraft.config.settings import (
+    GeneratorSettings,
+    LLMSettings,
+    ScannerSettings,
+    Settings,
+    apply_toml_config,
+    settings,
+)
 
 __all__ = [
-    "settings",
-    "Settings",
+    "GeneratorSettings",
     "LLMSettings",
     "ScannerSettings",
-    "GeneratorSettings",
+    "Settings",
+    "apply_toml_config",
+    "settings",
 ]

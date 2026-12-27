@@ -9,9 +9,9 @@ from docucraft.analyzer.core import (
 )
 
 __all__ = [
-    "CodebaseAnalyzer",
     "AnalysisResult",
     "CodeStructure",
+    "CodebaseAnalyzer",
     "ProjectMetadata",
     "analyze_codebase",
 ]

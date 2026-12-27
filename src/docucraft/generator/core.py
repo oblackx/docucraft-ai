@@ -2,12 +2,12 @@
 
 import textwrap
 from dataclasses import dataclass
-from pathlib import Path
-from typing import Any
 
-from docucraft.analyzer import AnalysisResult, ProjectMetadata
-from docucraft.llm import get_provider, LLMResponse
+from docucraft.analyzer import AnalysisResult, CodeStructure, ProjectMetadata
+from docucraft.llm import LLMResponse, get_provider
 from docucraft.scanner import ScanResult
+
+MIN_TECH_STACK_SECTIONS = 2
 
 
 @dataclass
@@ -18,6 +18,46 @@ class GenerationContext:
     analysis: AnalysisResult
     custom_instructions: str = ""
     target_audience: str = "developers"
+    template: str = "comprehensive"
+
+
+def _inclusion_list(template: str) -> str:
+    """Return the numbered section list a README should include, per template."""
+    if template == "minimal":
+        items = [
+            "1. Title with badges (shields.io)",
+            "2. Brief description",
+            "3. Installation/Setup",
+            "4. Usage/Quick Start",
+            "5. License",
+        ]
+    elif template == "api":
+        items = [
+            "1. Title with badges (shields.io)",
+            "2. Brief description",
+            "3. Installation/Setup",
+            "4. Quick Start",
+            "5. API Reference (endpoints, classes, functions)",
+            "6. Project Structure",
+            "7. License",
+        ]
+    else:  # comprehensive (default)
+        items = [
+            "1. Title with badges (shields.io for license, language, version, etc.)",
+            "2. Brief description",
+            "3. Table of Contents",
+            "4. Features/Highlights",
+            "5. Tech Stack (with badges)",
+            "6. Installation/Setup",
+            "7. Usage/Quick Start",
+            "8. Configuration (if applicable)",
+            "9. API Reference (if applicable)",
+            "10. Project Structure",
+            "11. Contributing Guidelines",
+            "12. License",
+            "13. Author/Contact",
+        ]
+    return "\n".join(items)
 
 
 class ReadmeGenerator:
@@ -43,7 +83,8 @@ class ReadmeGenerator:
         Your READMEs should be:
         - Clear, well-structured, and scannable
         - Professional but approachable in tone
-        - Complete with all standard sections (badges, description, installation, usage, API, contributing, license)
+        - Complete with all standard sections (badges, description,
+          installation, usage, API, contributing, license)
         - Tailored to the project's tech stack and complexity
         - Formatted with proper Markdown (headers, code blocks, tables, lists)
         - Include relevant shields.io badges for the detected tech stack
@@ -64,7 +105,10 @@ class ReadmeGenerator:
                 tech_stack_str += f"- **{category.title()}**: {', '.join(techs)}\n"
 
         lang_stats = scan.get_language_stats()
-        lang_str = ", ".join(f"{lang} ({lines} LOC)" for lang, lines in sorted(lang_stats.items(), key=lambda x: -x[1])[:10])
+        lang_str = ", ".join(
+            f"{lang} ({lines} LOC)"
+            for lang, lines in sorted(lang_stats.items(), key=lambda x: -x[1])[:10]
+        )
 
         dep_summary = ""
         for dep_file in scan.dependency_files:
@@ -80,39 +124,39 @@ class ReadmeGenerator:
         Generate a comprehensive, professional README.md for this project:
 
         ## Project Metadata
-        - **Name**: {meta.name or 'Unknown'}
-        - **Version**: {meta.version or 'Unknown'}
-        - **Description**: {meta.description or 'No description available'}
-        - **Author**: {meta.author or 'Unknown'}
-        - **License**: {meta.license or 'Unknown'}
-        - **Repository**: {meta.repository or 'Unknown'}
-        - **Homepage**: {meta.homepage or 'Unknown'}
-        - **Keywords**: {', '.join(meta.keywords) if meta.keywords else 'None'}
+        - **Name**: {meta.name or "Unknown"}
+        - **Version**: {meta.version or "Unknown"}
+        - **Description**: {meta.description or "No description available"}
+        - **Author**: {meta.author or "Unknown"}
+        - **License**: {meta.license or "Unknown"}
+        - **Repository**: {meta.repository or "Unknown"}
+        - **Homepage**: {meta.homepage or "Unknown"}
+        - **Keywords**: {", ".join(meta.keywords) if meta.keywords else "None"}
 
         ## Tech Stack
-        {tech_stack_str or 'Not detected'}
+        {tech_stack_str or "Not detected"}
 
         ## Languages (by LOC)
-        {lang_str or 'Not detected'}
+        {lang_str or "Not detected"}
 
         ## Code Structure
         - **Modules**: {len(structure.modules)} Python modules
         - **Classes**: {len(structure.classes)} classes
         - **Functions**: {len(structure.functions)} functions
         - **Entry Points**:
-        {entry_points_str or '  None detected'}
+        {entry_points_str or "  None detected"}
         - **Config Files**:
-        {chr(10).join(f'  - {cf}' for cf in structure.config_files[:10]) or '  None detected'}
+        {chr(10).join(f"  - {cf}" for cf in structure.config_files[:10]) or "  None detected"}
 
         ## Key Files
-        {key_files_str or '  None detected'}
+        {key_files_str or "  None detected"}
 
         ## Dependencies
-        {dep_summary or 'No dependency files found'}
+        {dep_summary or "No dependency files found"}
 
         ## Directory Structure
         ```
-        {scan.directory_structure or '(empty)'}
+        {scan.directory_structure or "(empty)"}
         ```
 
         ## Project Metrics
@@ -123,25 +167,13 @@ class ReadmeGenerator:
         - **Test Coverage Estimate**: {analysis.test_coverage_estimate}%
 
         ## Custom Instructions
-        {self.context.custom_instructions or 'None'}
+        {self.context.custom_instructions or "None"}
 
         ## Target Audience
         {self.context.target_audience}
 
-        Generate a complete README.md now. Include:
-        1. Title with badges (shields.io for license, language, version, etc.)
-        2. Brief description
-        3. Table of Contents (if comprehensive)
-        4. Features/Highlights
-        5. Tech Stack (with badges)
-        6. Installation/Setup
-        7. Usage/Quick Start
-        8. Configuration (if applicable)
-        9. API Reference (if applicable)
-        10. Project Structure
-        11. Contributing Guidelines
-        12. License
-        13. Author/Contact
+        Generate a complete README.md now using the **{self.context.template}** template. Include:
+        {_inclusion_list(self.context.template)}
 
         Make it production-ready and professional.
         """).strip()
@@ -156,57 +188,96 @@ class ReadmeGenerator:
 
         if response.error:
             # Fallback to template-based generation
-            return self._generate_fallback()
+            return self._generate_fallback(self.context.template)
 
         return response.content
 
-    def _generate_fallback(self) -> str:
+    def _generate_fallback(self, template: str = "comprehensive") -> str:
         """Generate README using templates when LLM is unavailable."""
         scan = self.context.scan_result
         analysis = self.context.analysis
         meta = analysis.metadata
         structure = analysis.structure
 
-        lines = []
+        if template == "minimal":
+            return self._generate_minimal(scan, analysis, meta, structure)
+        if template == "api":
+            return self._generate_api(scan, analysis, meta, structure)
+        return self._generate_comprehensive(scan, analysis, meta, structure)
 
-        # Title and badges
-        lines.append(f"# {meta.name or scan.project_root.name}")
-        lines.append("")
+    def _generate_comprehensive(
+        self,
+        scan: ScanResult,
+        analysis: AnalysisResult,
+        meta: ProjectMetadata,
+        structure: CodeStructure,
+    ) -> str:
+        """Full-featured README fallback template."""
+        lines: list[str] = []
+        lines.extend(self._title_lines(scan, meta))
+        lines.extend(self._badge_lines(meta, scan))
+        lines.extend(self._description_lines(meta))
+        lines.extend(self._table_of_contents_lines(analysis))
+        lines.extend(self._features_lines(structure))
+        lines.extend(self._tech_stack_lines(analysis))
+        lines.extend(self._installation_lines(scan))
+        lines.extend(self._usage_lines(structure))
+        lines.extend(self._configuration_lines(structure))
+        lines.extend(self._project_structure_lines(scan))
+        lines.extend(self._contributing_lines())
+        lines.extend(self._license_lines(meta))
+        lines.extend(self._author_lines(meta))
+        return "\n".join(lines)
 
-        # Badges
-        badges = []
+    @staticmethod
+    def _title_lines(scan: ScanResult, meta: ProjectMetadata) -> list[str]:
+        return [f"# {meta.name or scan.project_root.name}", ""]
+
+    @staticmethod
+    def _badge_lines(meta: ProjectMetadata, scan: ScanResult) -> list[str]:
+        badges: list[str] = []
         if meta.license:
-            badges.append(f"![License](https://img.shields.io/badge/License-{meta.license.replace(' ', '%20')}-blue)")
+            badges.append(
+                f"![License](https://img.shields.io/badge/License-"
+                f"{meta.license.replace(' ', '%20')}-blue)"
+            )
         if meta.version:
-            badges.append(f"![Version](https://img.shields.io/badge/Version-{meta.version}-informational)")
+            badges.append(
+                f"![Version](https://img.shields.io/badge/Version-{meta.version}-informational)"
+            )
         if scan.languages:
             top_lang = max(scan.languages.items(), key=lambda x: x[1])[0]
             badges.append(f"![{top_lang}](https://img.shields.io/badge/Language-{top_lang}-yellow)")
-        if badges:
-            lines.append(" ".join(badges))
-            lines.append("")
+        if not badges:
+            return []
+        return [" ".join(badges), ""]
 
-        # Description
-        if meta.description:
-            lines.append(meta.description)
-            lines.append("")
+    @staticmethod
+    def _description_lines(meta: ProjectMetadata) -> list[str]:
+        if not meta.description:
+            return []
+        return [meta.description, ""]
 
-        # Table of contents
-        if len(analysis.tech_stack) > 2:
-            lines.append("## Table of Contents")
-            lines.append("- [Features](#features)")
-            lines.append("- [Tech Stack](#tech-stack)")
-            lines.append("- [Installation](#installation)")
-            lines.append("- [Usage](#usage)")
-            lines.append("- [Configuration](#configuration)")
-            lines.append("- [Project Structure](#project-structure)")
-            lines.append("- [Contributing](#contributing)")
-            lines.append("- [License](#license)")
-            lines.append("")
+    @staticmethod
+    def _table_of_contents_lines(analysis: AnalysisResult) -> list[str]:
+        if len(analysis.tech_stack) <= MIN_TECH_STACK_SECTIONS:
+            return []
+        return [
+            "## Table of Contents",
+            "- [Features](#features)",
+            "- [Tech Stack](#tech-stack)",
+            "- [Installation](#installation)",
+            "- [Usage](#usage)",
+            "- [Configuration](#configuration)",
+            "- [Project Structure](#project-structure)",
+            "- [Contributing](#contributing)",
+            "- [License](#license)",
+            "",
+        ]
 
-        # Features
-        lines.append("## Features")
-        lines.append("")
+    @staticmethod
+    def _features_lines(structure: CodeStructure) -> list[str]:
+        lines: list[str] = ["## Features", ""]
         if structure.entry_points:
             lines.append("This project provides the following entry points:")
             for ep in structure.entry_points[:5]:
@@ -216,22 +287,22 @@ class ReadmeGenerator:
             lines.append("- Comprehensive test coverage")
             lines.append("- Modern development practices")
         lines.append("")
+        return lines
 
-        # Tech Stack
-        lines.append("## Tech Stack")
-        lines.append("")
+    @staticmethod
+    def _tech_stack_lines(analysis: AnalysisResult) -> list[str]:
+        lines: list[str] = ["## Tech Stack", ""]
         for category, techs in analysis.tech_stack.items():
             if techs:
                 lines.append(f"### {category.title()}")
                 for tech in techs:
                     lines.append(f"- {tech}")
                 lines.append("")
+        return lines
 
-        # Installation
-        lines.append("## Installation")
-        lines.append("")
-        lines.append("```bash")
-        # Detect package manager
+    @staticmethod
+    def _installation_lines(scan: ScanResult) -> list[str]:
+        lines: list[str] = ["## Installation", "", "```bash"]
         has_pyproject = any("pyproject.toml" in f.relative_path for f in scan.files)
         has_requirements = any("requirements.txt" in f.relative_path for f in scan.files)
         has_package_json = any("package.json" in f.relative_path for f in scan.files)
@@ -261,62 +332,153 @@ class ReadmeGenerator:
             lines.append("# No standard installation method detected")
         lines.append("```")
         lines.append("")
+        return lines
 
-        # Usage
-        lines.append("## Usage")
-        lines.append("")
+    @staticmethod
+    def _usage_lines(structure: CodeStructure) -> list[str]:
+        lines: list[str] = ["## Usage", ""]
         if structure.entry_points:
             lines.append("### Quick Start")
             lines.append("")
             for ep in structure.entry_points[:3]:
                 if ep.endswith(".py"):
-                    lines.append(f"```bash")
+                    lines.append("```bash")
                     lines.append(f"python {ep} --help")
-                    lines.append(f"```")
+                    lines.append("```")
                     lines.append("")
         else:
             lines.append("See the documentation for usage instructions.")
             lines.append("")
+        return lines
 
-        # Configuration
-        if structure.config_files:
-            lines.append("## Configuration")
-            lines.append("")
-            lines.append("Key configuration files:")
-            for cf in structure.config_files[:10]:
-                lines.append(f"- `{cf}`")
-            lines.append("")
+    @staticmethod
+    def _configuration_lines(structure: CodeStructure) -> list[str]:
+        if not structure.config_files:
+            return []
+        lines: list[str] = ["## Configuration", "", "Key configuration files:"]
+        for cf in structure.config_files[:10]:
+            lines.append(f"- `{cf}`")
+        lines.append("")
+        return lines
 
-        # Project Structure
-        lines.append("## Project Structure")
-        lines.append("")
-        lines.append("```")
-        lines.append(scan.directory_structure or "(empty)")
-        lines.append("```")
-        lines.append("")
+    @staticmethod
+    def _project_structure_lines(scan: ScanResult) -> list[str]:
+        return [
+            "## Project Structure",
+            "",
+            "```",
+            scan.directory_structure or "(empty)",
+            "```",
+            "",
+        ]
 
-        # Contributing
-        lines.append("## Contributing")
-        lines.append("")
-        lines.append("Contributions are welcome! Please read our contributing guidelines before submitting PRs.")
-        lines.append("")
+    @staticmethod
+    def _contributing_lines() -> list[str]:
+        return [
+            "## Contributing",
+            "",
+            "Contributions are welcome! Please read our contributing guidelines "
+            "before submitting PRs.",
+            "",
+        ]
 
-        # License
-        lines.append("## License")
-        lines.append("")
+    @staticmethod
+    def _license_lines(meta: ProjectMetadata) -> list[str]:
+        lines: list[str] = ["## License", ""]
         if meta.license:
             lines.append(f"This project is licensed under the **{meta.license}** license.")
         else:
             lines.append("This project is licensed under the **MIT** license.")
         lines.append("")
+        return lines
 
-        # Author
-        lines.append("## Author")
-        lines.append("")
+    @staticmethod
+    def _author_lines(meta: ProjectMetadata) -> list[str]:
+        lines: list[str] = ["## Author", ""]
         if meta.author:
             lines.append(f"**{meta.author}**")
         lines.append("")
+        return lines
 
+    def _generate_minimal(
+        self,
+        scan: ScanResult,
+        analysis: AnalysisResult,
+        meta: ProjectMetadata,
+        structure: CodeStructure,
+    ) -> str:
+        """Minimal README fallback template."""
+        lines = []
+        lines.append(f"# {meta.name or scan.project_root.name}")
+        lines.append("")
+        if meta.description:
+            lines.append(meta.description)
+            lines.append("")
+        lines.append("## Installation")
+        lines.append("")
+        lines.append("```bash")
+        lines.append("pip install -e .")
+        lines.append("```")
+        lines.append("")
+        lines.append("## Usage")
+        lines.append("")
+        if structure.entry_points:
+            for ep in structure.entry_points[:3]:
+                lines.append("```bash")
+                lines.append(f"python {ep}")
+                lines.append("```")
+                lines.append("")
+        lines.append("## License")
+        lines.append("")
+        lines.append(f"This project is licensed under the **{meta.license or 'MIT'}** license.")
+        lines.append("")
+        return "\n".join(lines)
+
+    def _generate_api(
+        self,
+        scan: ScanResult,
+        analysis: AnalysisResult,
+        meta: ProjectMetadata,
+        structure: CodeStructure,
+    ) -> str:
+        """API-focused README fallback template."""
+        lines = []
+        lines.append(f"# {meta.name or scan.project_root.name}")
+        lines.append("")
+        if meta.description:
+            lines.append(meta.description)
+            lines.append("")
+        lines.append("## Installation")
+        lines.append("")
+        lines.append("```bash")
+        lines.append("pip install -e .")
+        lines.append("```")
+        lines.append("")
+        lines.append("## Quick Start")
+        lines.append("")
+        lines.append("```python")
+        lines.append("from docucraft import scan_codebase, analyze_codebase, generate_readme")
+        lines.append("```")
+        lines.append("")
+        lines.append("## API Reference")
+        lines.append("")
+        if structure.classes:
+            lines.append("### Classes")
+            for cls in structure.classes[:10]:
+                lines.append(f"- `{cls}`")
+            lines.append("")
+        if structure.functions:
+            lines.append("### Functions")
+            for fn in structure.functions[:10]:
+                lines.append(f"- `{fn}`")
+            lines.append("")
+        if not structure.classes and not structure.functions:
+            lines.append("No public classes or functions detected.")
+            lines.append("")
+        lines.append("## License")
+        lines.append("")
+        lines.append(f"This project is licensed under the **{meta.license or 'MIT'}** license.")
+        lines.append("")
         return "\n".join(lines)
 
 
@@ -325,6 +487,7 @@ async def generate_readme(
     analysis: AnalysisResult,
     custom_instructions: str = "",
     target_audience: str = "developers",
+    template: str = "comprehensive",
 ) -> str:
     """Convenience function to generate a README."""
     context = GenerationContext(
@@ -332,6 +495,7 @@ async def generate_readme(
         analysis=analysis,
         custom_instructions=custom_instructions,
         target_audience=target_audience,
+        template=template,
     )
     generator = ReadmeGenerator(context)
     return await generator.generate()

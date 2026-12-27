@@ -10,8 +10,8 @@ from docucraft.scanner.core import (
 
 __all__ = [
     "CodebaseScanner",
-    "FileInfo",
     "DependencyFile",
+    "FileInfo",
     "ScanResult",
     "scan_codebase",
 ]

@@ -1,10 +1,13 @@
 """Codebase scanner for DocuCraft AI."""
 
 import fnmatch
+import json
 import os
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import BinaryIO
+from typing import ClassVar
+
+import tomllib
 
 from docucraft.config import settings
 
@@ -42,12 +45,14 @@ class ScanResult:
     dependency_files: list[DependencyFile] = field(default_factory=list)
     total_files: int = 0
     total_lines: int = 0
+    total_bytes: int = 0
     languages: dict[str, int] = field(default_factory=dict)
     directory_structure: str = ""
+    truncated: bool = False
 
     def get_language_stats(self) -> dict[str, int]:
         """Get lines of code per language."""
-        stats = {}
+        stats: dict[str, int] = {}
         for file in self.files:
             if file.language:
                 stats[file.language] = stats.get(file.language, 0) + file.lines_of_code
@@ -57,7 +62,7 @@ class ScanResult:
 class CodebaseScanner:
     """Scans a codebase directory and extracts structure, files, and dependencies."""
 
-    LANGUAGE_MAP = {
+    LANGUAGE_MAP: ClassVar[dict[str, str]] = {
         ".py": "Python",
         ".js": "JavaScript",
         ".ts": "TypeScript",
@@ -103,7 +108,7 @@ class CodebaseScanner:
         ".env.example": "Env Example",
     }
 
-    DEPENDENCY_FILES = {
+    DEPENDENCY_FILES: ClassVar[dict[str, str]] = {
         "requirements.txt": "pip",
         "requirements-dev.txt": "pip",
         "requirements-test.txt": "pip",
@@ -133,6 +138,10 @@ class CodebaseScanner:
     def __init__(self, root_path: Path | None = None):
         self.root_path = root_path or settings.project_root
         self.scanner_settings = settings.scanner
+        # Case-insensitive lookup so e.g. "Package.swift" matches on Linux.
+        self._dep_files_lookup = {
+            name.lower(): dtype for name, dtype in self.DEPENDENCY_FILES.items()
+        }
 
     def _should_exclude_dir(self, dir_name: str) -> bool:
         """Check if a directory should be excluded from scanning."""
@@ -179,7 +188,11 @@ class CodebaseScanner:
             if not stripped:
                 continue
             # Handle block comments (simplified)
-            if stripped.startswith("/*") or stripped.startswith('"""') or stripped.startswith("'''"):
+            if (
+                stripped.startswith("/*")
+                or stripped.startswith('"""')
+                or stripped.startswith("'''")
+            ):
                 in_block_comment = True
                 continue
             if in_block_comment:
@@ -195,54 +208,89 @@ class CodebaseScanner:
 
     def _parse_dependencies(self, dep_file: DependencyFile) -> dict[str, str]:
         """Parse dependencies from a dependency file (simplified)."""
-        deps = {}
+        deps: dict[str, str] = {}
         content = dep_file.content
         dep_type = dep_file.type
 
         try:
-            if dep_type in ("pip", "poetry/uv"):
-                # Simple requirements.txt parsing
-                for line in content.splitlines():
-                    line = line.strip()
-                    if line and not line.startswith("#"):
-                        # Handle package==version, package>=version, etc.
-                        for sep in ["==", ">=", "<=", "~=", "!=", ">", "<"]:
-                            if sep in line:
-                                name, version = line.split(sep, 1)
-                                deps[name.strip()] = version.strip()
-                                break
-                        else:
-                            deps[line] = "*"
+            if dep_type == "pip":
+                self._parse_pip_requirements(content, deps)
+            elif dep_type == "poetry/uv":
+                self._parse_poetry_dependencies(content, deps)
             elif dep_type == "npm/yarn/pnpm":
-                import json
-                data = json.loads(content)
-                for dep_dict in ("dependencies", "devDependencies", "peerDependencies", "optionalDependencies"):
-                    if dep_dict in data:
-                        deps.update(data[dep_dict])
+                self._parse_json_dependencies(
+                    content,
+                    deps,
+                    ("dependencies", "devDependencies", "peerDependencies", "optionalDependencies"),
+                )
             elif dep_type == "composer":
-                import json
-                data = json.loads(content)
-                for dep_dict in ("require", "require-dev"):
-                    if dep_dict in data:
-                        deps.update(data[dep_dict])
+                self._parse_json_dependencies(content, deps, ("require", "require-dev"))
             elif dep_type == "cargo":
-                import tomllib
-                data = tomllib.loads(content)
-                if "dependencies" in data:
-                    for name, spec in data["dependencies"].items():
-                        if isinstance(spec, str):
-                            deps[name] = spec
-                        elif isinstance(spec, dict) and "version" in spec:
-                            deps[name] = spec["version"]
+                self._parse_cargo_dependencies(content, deps)
         except Exception:
             pass  # Silently fail on parsing errors
 
         return deps
 
+    @staticmethod
+    def _parse_pip_requirements(content: str, deps: dict[str, str]) -> None:
+        """Parse a requirements.txt-style file into ``deps``."""
+        separators = ["==", ">=", "<=", "~=", "!=", ">", "<"]
+        for raw_line in content.splitlines():
+            line = raw_line.strip()
+            if not line or line.startswith("#"):
+                continue
+            for sep in separators:
+                if sep in line:
+                    name, version = line.split(sep, 1)
+                    deps[name.strip()] = version.strip()
+                    break
+            else:
+                deps[line] = "*"
+
+    @staticmethod
+    def _parse_poetry_dependencies(content: str, deps: dict[str, str]) -> None:
+        """Parse pyproject.toml [project] dependencies (PEP 621 / TOML)."""
+        data = tomllib.loads(content)
+        separators = ["==", ">=", "<=", "~=", "!=", ">", "<"]
+        for raw_dep in data.get("project", {}).get("dependencies", []):
+            dep = raw_dep.strip()
+            if not dep:
+                continue
+            for sep in separators:
+                if sep in dep:
+                    name, version = dep.split(sep, 1)
+                    deps[name.strip()] = version.strip()
+                    break
+            else:
+                deps[dep] = "*"
+
+    @staticmethod
+    def _parse_json_dependencies(content: str, deps: dict[str, str], keys: tuple[str, ...]) -> None:
+        """Parse dependency maps from a JSON file (package.json / composer.json)."""
+        data = json.loads(content)
+        for key in keys:
+            if key in data:
+                deps.update(data[key])
+
+    @staticmethod
+    def _parse_cargo_dependencies(content: str, deps: dict[str, str]) -> None:
+        """Parse Cargo.toml [dependencies] into ``deps``."""
+        data = tomllib.loads(content)
+        if "dependencies" in data:
+            for name, spec in data["dependencies"].items():
+                if isinstance(spec, str):
+                    deps[name] = spec
+                elif isinstance(spec, dict) and "version" in spec:
+                    deps[name] = spec["version"]
+
     def scan(self) -> ScanResult:
         """Scan the codebase and return a ScanResult."""
         result = ScanResult(project_root=self.root_path)
         dirs_to_show: list[str] = []
+        max_files = self.scanner_settings.max_total_files
+        max_bytes = self.scanner_settings.max_total_bytes
+        total_bytes = 0
 
         for root, dirs, files in os.walk(self.root_path):
             # Filter out excluded directories in-place
@@ -250,57 +298,87 @@ class CodebaseScanner:
 
             # Build relative path for directory structure
             rel_root = Path(root).relative_to(self.root_path)
-            if rel_root != Path("."):
+            if rel_root != Path():
                 depth = len(rel_root.parts)
                 indent = "  " * depth
                 dirs_to_show.append(f"{indent}{rel_root.name}/")
 
             for file_name in files:
-                if self._should_exclude_file(file_name):
-                    continue
-                if not self._is_supported_extension(file_name):
-                    continue
+                # Enforce aggregate caps so monorepos cannot OOM the scanner.
+                if len(result.files) >= max_files or total_bytes >= max_bytes:
+                    result.truncated = True
+                    break
+                _, total_bytes = self._scan_file(file_name, root, result, total_bytes)
 
-                file_path = Path(root) / file_name
-                rel_path = file_path.relative_to(self.root_path)
-
-                content = self._read_file_safely(file_path)
-                if content is None:
-                    continue
-
-                language = self._get_language(file_name)
-                lines = self._count_lines_of_code(content)
-
-                file_info = FileInfo(
-                    path=file_path,
-                    relative_path=str(rel_path),
-                    size_bytes=file_path.stat().st_size,
-                    extension=file_path.suffix,
-                    language=language,
-                    content=content,
-                    lines_of_code=lines,
-                )
-                result.files.append(file_info)
-
-                if language:
-                    result.languages[language] = result.languages.get(language, 0) + 1
-
-                # Check for dependency files
-                if file_name in self.DEPENDENCY_FILES:
-                    dep_file = DependencyFile(
-                        path=file_path,
-                        relative_path=str(rel_path),
-                        type=self.DEPENDENCY_FILES[file_name],
-                        content=content,
-                    )
-                    dep_file.dependencies = self._parse_dependencies(dep_file)
-                    result.dependency_files.append(dep_file)
+            if result.truncated:
+                break
 
         result.total_files = len(result.files)
         result.total_lines = sum(f.lines_of_code for f in result.files)
-        result.directory_structure = "\n".join(dirs_to_show) if dirs_to_show else "  (empty or all excluded)"
+        result.total_bytes = total_bytes
+        result.directory_structure = (
+            "\n".join(dirs_to_show) if dirs_to_show else "  (empty or all excluded)"
+        )
+        if result.truncated:
+            result.directory_structure += "\n  ... (scan truncated: aggregate limits reached)"
 
         return result
+
+    def _scan_file(
+        self, file_name: str, root: str, result: ScanResult, total_bytes: int
+    ) -> tuple[bool, int]:
+        """Process a single file during the scan.
+
+        Returns ``(keep_scanning, total_bytes)``. Mutates ``result`` in place.
+        """
+        if self._should_exclude_file(file_name):
+            return True, total_bytes
+        if not self._is_supported_extension(file_name):
+            return True, total_bytes
+
+        file_path = Path(root) / file_name
+        rel_path = file_path.relative_to(self.root_path)
+
+        try:
+            size_bytes = file_path.stat().st_size
+        except OSError:
+            return True, total_bytes
+        total_bytes += size_bytes
+
+        content = self._read_file_safely(file_path)
+        if content is None:
+            return True, total_bytes
+
+        language = self._get_language(file_name)
+        lines = self._count_lines_of_code(content)
+
+        file_info = FileInfo(
+            path=file_path,
+            relative_path=str(rel_path),
+            size_bytes=size_bytes,
+            extension=file_path.suffix,
+            language=language,
+            content=content,
+            lines_of_code=lines,
+        )
+        result.files.append(file_info)
+
+        if language:
+            result.languages[language] = result.languages.get(language, 0) + 1
+
+        # Check for dependency files (case-insensitive match)
+        dtype = self._dep_files_lookup.get(file_name.lower())
+        if dtype is not None:
+            dep_file = DependencyFile(
+                path=file_path,
+                relative_path=str(rel_path),
+                type=dtype,
+                content=content,
+            )
+            dep_file.dependencies = self._parse_dependencies(dep_file)
+            result.dependency_files.append(dep_file)
+
+        return True, total_bytes
 
 
 def scan_codebase(root_path: Path | None = None) -> ScanResult:

@@ -1,0 +1,37 @@
+"""Tests for CLI output-path containment (path traversal rejection)."""
+
+from pathlib import Path
+
+from typer.testing import CliRunner
+
+from docucraft.cli import app
+
+runner = CliRunner()
+
+
+def test_generate_output_escaping_root_is_rejected(tmp_path: Path) -> None:
+    """generate -o pointing outside the project root must exit with an error."""
+    outside = tmp_path.parent / "outside_root.md"
+    result = runner.invoke(app, ["generate", str(tmp_path), "-o", str(outside)])
+
+    assert result.exit_code == 1
+    assert "escapes the project root" in result.output
+    assert not outside.exists()
+
+
+def test_generate_output_to_directory_is_rejected(tmp_path: Path) -> None:
+    """generate -o pointing at an existing directory must exit with an error."""
+    result = runner.invoke(app, ["generate", str(tmp_path), "-o", str(tmp_path)])
+
+    assert result.exit_code == 1
+    assert "is a directory, not a file" in result.output
+
+
+def test_generate_output_inside_root_writes_file(tmp_path: Path) -> None:
+    """generate -o inside the project root writes the README there."""
+    out = tmp_path / "docs" / "README.md"
+    result = runner.invoke(app, ["generate", str(tmp_path), "-o", str(out)])
+
+    assert result.exit_code == 0, result.output
+    assert out.exists()
+    assert out.read_text(encoding="utf-8").strip()

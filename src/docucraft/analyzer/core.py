@@ -1,11 +1,12 @@
 """Codebase analyzer for DocuCraft AI."""
 
 import ast
+import json
 import re
-from collections import Counter
 from dataclasses import dataclass, field
-from pathlib import Path
 from typing import Any
+
+import tomllib
 
 from docucraft.scanner import FileInfo, ScanResult
 
@@ -88,70 +89,25 @@ class CodebaseAnalyzer:
         metadata = ProjectMetadata()
 
         for dep_file in self.scan_result.dependency_files:
-            content = dep_file.content
-            dep_type = dep_file.type
-
             try:
+                content = dep_file.content
+                dep_type = dep_file.type
+
                 if dep_type in ("poetry/uv", "setuptools"):
-                    # pyproject.toml or setup.py
                     if dep_file.path.suffix == ".toml":
-                        import tomllib
                         data = tomllib.loads(content)
-                        project = data.get("project", {})
-                        metadata.name = project.get("name")
-                        metadata.version = project.get("version")
-                        metadata.description = project.get("description")
-                        metadata.author = project.get("authors", [{}])[0].get("name") if project.get("authors") else None
-                        metadata.license = project.get("license", {}).get("text") if isinstance(project.get("license"), dict) else project.get("license")
-                        metadata.keywords = project.get("keywords", [])
-                        urls = project.get("urls", {})
-                        metadata.homepage = urls.get("Homepage") or urls.get("Repository")
-                        metadata.repository = urls.get("Repository")
+                        self._apply_pyproject_metadata(data, metadata)
                     elif "setup.py" in dep_file.path.name:
-                        # Simple regex extraction from setup.py
-                        name_match = re.search(r'name\s*=\s*["\']([^"\']+)["\']', content)
-                        if name_match:
-                            metadata.name = name_match.group(1)
-                        version_match = re.search(r'version\s*=\s*["\']([^"\']+)["\']', content)
-                        if version_match:
-                            metadata.version = version_match.group(1)
-
+                        self._apply_setup_py_metadata(content, metadata)
                 elif dep_type == "npm/yarn/pnpm":
-                    import json
                     data = json.loads(content)
-                    metadata.name = data.get("name")
-                    metadata.version = data.get("version")
-                    metadata.description = data.get("description")
-                    metadata.author = data.get("author", {}).get("name") if isinstance(data.get("author"), dict) else data.get("author")
-                    metadata.license = data.get("license")
-                    metadata.keywords = data.get("keywords", [])
-                    metadata.homepage = data.get("homepage")
-                    metadata.repository = data.get("repository", {}).get("url") if isinstance(data.get("repository"), dict) else data.get("repository")
-
+                    self._apply_npm_metadata(data, metadata)
                 elif dep_type == "composer":
-                    import json
                     data = json.loads(content)
-                    metadata.name = data.get("name")
-                    metadata.version = data.get("version")
-                    metadata.description = data.get("description")
-                    metadata.author = data.get("authors", [{}])[0].get("name") if data.get("authors") else None
-                    metadata.license = data.get("license", [None])[0] if isinstance(data.get("license"), list) else data.get("license")
-                    metadata.keywords = data.get("keywords", [])
-                    metadata.homepage = data.get("homepage")
-
+                    self._apply_composer_metadata(data, metadata)
                 elif dep_type == "cargo":
-                    import tomllib
                     data = tomllib.loads(content)
-                    package = data.get("package", {})
-                    metadata.name = package.get("name")
-                    metadata.version = package.get("version")
-                    metadata.description = package.get("description")
-                    metadata.author = package.get("authors", [None])[0] if package.get("authors") else None
-                    metadata.license = package.get("license")
-                    metadata.keywords = package.get("keywords", [])
-                    metadata.repository = package.get("repository")
-                    metadata.homepage = package.get("homepage")
-
+                    self._apply_cargo_metadata(data, metadata)
             except Exception:
                 continue
 
@@ -160,6 +116,79 @@ class CodebaseAnalyzer:
             metadata.name = self.scan_result.project_root.name
 
         return metadata
+
+    @staticmethod
+    def _author_from_list(
+        authors: list[Any] | dict[str, Any] | str | None,
+    ) -> str | None:
+        """Best-effort extraction of a single author name from a list/dict value."""
+        if not authors:
+            return None
+        first = authors[0] if isinstance(authors, list) else authors
+        if isinstance(first, dict):
+            return first.get("name")
+        return first if isinstance(first, str) else None
+
+    def _apply_pyproject_metadata(self, data: dict[str, Any], metadata: ProjectMetadata) -> None:
+        """Populate metadata from a PEP 621 pyproject.toml [project] table."""
+        project = data.get("project", {})
+        metadata.name = project.get("name")
+        metadata.version = project.get("version")
+        metadata.description = project.get("description")
+        metadata.author = self._author_from_list(project.get("authors"))
+        license_value = project.get("license")
+        metadata.license = (
+            license_value.get("text") if isinstance(license_value, dict) else license_value
+        )
+        metadata.keywords = project.get("keywords", [])
+        urls = project.get("urls", {})
+        metadata.homepage = urls.get("Homepage") or urls.get("Repository")
+        metadata.repository = urls.get("Repository")
+
+    def _apply_setup_py_metadata(self, content: str, metadata: ProjectMetadata) -> None:
+        """Populate metadata from setup.py via simple regex extraction."""
+        name_match = re.search(r'name\s*=\s*["\']([^"\']+)["\']', content)
+        if name_match:
+            metadata.name = name_match.group(1)
+        version_match = re.search(r'version\s*=\s*["\']([^"\']+)["\']', content)
+        if version_match:
+            metadata.version = version_match.group(1)
+
+    def _apply_npm_metadata(self, data: dict[str, Any], metadata: ProjectMetadata) -> None:
+        """Populate metadata from package.json."""
+        metadata.name = data.get("name")
+        metadata.version = data.get("version")
+        metadata.description = data.get("description")
+        author = data.get("author")
+        metadata.author = author.get("name") if isinstance(author, dict) else author
+        metadata.license = data.get("license")
+        metadata.keywords = data.get("keywords", [])
+        metadata.homepage = data.get("homepage")
+        repository = data.get("repository")
+        metadata.repository = repository.get("url") if isinstance(repository, dict) else repository
+
+    def _apply_composer_metadata(self, data: dict[str, Any], metadata: ProjectMetadata) -> None:
+        """Populate metadata from composer.json."""
+        metadata.name = data.get("name")
+        metadata.version = data.get("version")
+        metadata.description = data.get("description")
+        metadata.author = self._author_from_list(data.get("authors"))
+        license_value = data.get("license")
+        metadata.license = license_value[0] if isinstance(license_value, list) else license_value
+        metadata.keywords = data.get("keywords", [])
+        metadata.homepage = data.get("homepage")
+
+    def _apply_cargo_metadata(self, data: dict[str, Any], metadata: ProjectMetadata) -> None:
+        """Populate metadata from Cargo.toml [package] table."""
+        package = data.get("package", {})
+        metadata.name = package.get("name")
+        metadata.version = package.get("version")
+        metadata.description = package.get("description")
+        metadata.author = self._author_from_list(package.get("authors"))
+        metadata.license = package.get("license")
+        metadata.keywords = package.get("keywords", [])
+        metadata.repository = package.get("repository")
+        metadata.homepage = package.get("homepage")
 
     def _analyze_structure(self) -> CodeStructure:
         """Analyze code structure (classes, functions, imports, entry points)."""
@@ -189,7 +218,8 @@ class CodebaseAnalyzer:
     def _analyze_python_file(self, file_info: FileInfo, structure: CodeStructure) -> None:
         """Analyze a Python file for classes, functions, and imports."""
         try:
-            tree = ast.parse(file_info.content)
+            content = file_info.content or ""
+            tree = ast.parse(content)
 
             for node in ast.walk(tree):
                 if isinstance(node, ast.ClassDef):
@@ -234,8 +264,12 @@ class CodebaseAnalyzer:
 
         # Check for CLI entry points in content
         if file_info.content:
-            if "typer" in file_info.content or "click" in file_info.content or "argparse" in file_info.content:
-                if "if __name__ == \"__main__\"" in file_info.content:
+            if (
+                "typer" in file_info.content
+                or "click" in file_info.content
+                or "argparse" in file_info.content
+            ):
+                if 'if __name__ == "__main__"' in file_info.content:
                     return True
 
         return False
@@ -243,17 +277,32 @@ class CodebaseAnalyzer:
     def _is_config_file(self, file_info: FileInfo) -> bool:
         """Check if a file is a configuration file."""
         config_names = {
-            "pyproject.toml", "setup.py", "setup.cfg", "requirements.txt",
-            "package.json", "tsconfig.json", "webpack.config.js", "vite.config.js",
-            "composer.json", "go.mod", "Cargo.toml", "pom.xml", "build.gradle",
-            ".env.example", "docker-compose.yml", "docker-compose.yaml",
-            "Dockerfile", ".gitignore", "README.md", "LICENSE",
+            "pyproject.toml",
+            "setup.py",
+            "setup.cfg",
+            "requirements.txt",
+            "package.json",
+            "tsconfig.json",
+            "webpack.config.js",
+            "vite.config.js",
+            "composer.json",
+            "go.mod",
+            "Cargo.toml",
+            "pom.xml",
+            "build.gradle",
+            ".env.example",
+            "docker-compose.yml",
+            "docker-compose.yaml",
+            "Dockerfile",
+            ".gitignore",
+            "README.md",
+            "LICENSE",
         }
         return file_info.path.name in config_names
 
     def _detect_tech_stack(self) -> dict[str, list[str]]:
         """Detect technologies used in the project."""
-        tech_stack = {
+        tech_stack: dict[str, list[str]] = {
             "languages": [],
             "frameworks": [],
             "databases": [],
@@ -264,6 +313,17 @@ class CodebaseAnalyzer:
 
         # Languages from scan result
         tech_stack["languages"] = list(self.scan_result.languages.keys())
+
+        # Collect all candidate identifiers (imports + dependency names)
+        candidates: set[str] = set()
+        for file_info in self.files:
+            if file_info.content:
+                imports = re.findall(
+                    r"(?:import|from)\s+([a-zA-Z_][a-zA-Z0-9_.]*)", file_info.content
+                )
+                candidates.update(imports)
+        for dep_file in self.scan_result.dependency_files:
+            candidates.update(dep_file.dependencies.keys())
 
         # Frameworks from imports and dependencies
         framework_indicators = {
@@ -289,103 +349,110 @@ class CodebaseAnalyzer:
             "actix": "Actix Web",
             "axum": "Axum",
         }
-
-        all_imports = set()
-        for file_info in self.files:
-            if file_info.content:
-                # Extract imports from content (simple regex)
-                imports = re.findall(r'(?:import|from)\s+([a-zA-Z_][a-zA-Z0-9_.]*)', file_info.content)
-                all_imports.update(imports)
-
-        for imp in all_imports:
-            for key, framework in framework_indicators.items():
-                if key in imp.lower():
-                    if framework not in tech_stack["frameworks"]:
-                        tech_stack["frameworks"].append(framework)
-
-        # From dependency files
-        for dep_file in self.scan_result.dependency_files:
-            for dep_name in dep_file.dependencies:
-                for key, framework in framework_indicators.items():
-                    if key in dep_name.lower():
-                        if framework not in tech_stack["frameworks"]:
-                            tech_stack["frameworks"].append(framework)
+        tech_stack["frameworks"] = self._match_indicators(candidates, framework_indicators)
 
         # Databases
         db_indicators = {
-            "postgresql": "PostgreSQL", "psycopg": "PostgreSQL", "asyncpg": "PostgreSQL",
-            "mysql": "MySQL", "pymysql": "MySQL", "mysqlclient": "MySQL",
-            "sqlite": "SQLite", "aiosqlite": "SQLite",
-            "redis": "Redis", "aioredis": "Redis",
-            "mongodb": "MongoDB", "pymongo": "MongoDB", "motor": "MongoDB",
-            "sqlalchemy": "SQLAlchemy", "alembic": "Alembic",
-            "prisma": "Prisma", "typeorm": "TypeORM",
+            "postgresql": "PostgreSQL",
+            "psycopg": "PostgreSQL",
+            "asyncpg": "PostgreSQL",
+            "mysql": "MySQL",
+            "pymysql": "MySQL",
+            "mysqlclient": "MySQL",
+            "sqlite": "SQLite",
+            "aiosqlite": "SQLite",
+            "redis": "Redis",
+            "aioredis": "Redis",
+            "mongodb": "MongoDB",
+            "pymongo": "MongoDB",
+            "motor": "MongoDB",
+            "sqlalchemy": "SQLAlchemy",
+            "alembic": "Alembic",
+            "prisma": "Prisma",
+            "typeorm": "TypeORM",
             "pgvector": "pgvector",
-            "chromadb": "ChromaDB", "pinecone": "Pinecone", "weaviate": "Weaviate",
+            "chromadb": "ChromaDB",
+            "pinecone": "Pinecone",
+            "weaviate": "Weaviate",
         }
-
-        for imp in all_imports:
-            for key, db in db_indicators.items():
-                if key in imp.lower():
-                    if db not in tech_stack["databases"]:
-                        tech_stack["databases"].append(db)
-
-        for dep_file in self.scan_result.dependency_files:
-            for dep_name in dep_file.dependencies:
-                for key, db in db_indicators.items():
-                    if key in dep_name.lower():
-                        if db not in tech_stack["databases"]:
-                            tech_stack["databases"].append(db)
+        tech_stack["databases"] = self._match_indicators(candidates, db_indicators)
 
         # Tools
         tool_indicators = {
-            "docker": "Docker", "dockerfile": "Docker",
-            "kubernetes": "Kubernetes", "k8s": "Kubernetes",
-            "github-actions": "GitHub Actions", "gitlab-ci": "GitLab CI",
-            "jenkins": "Jenkins", "terraform": "Terraform",
-            "ansible": "Ansible", "prometheus": "Prometheus",
-            "grafana": "Grafana", "elasticsearch": "Elasticsearch",
-            "celery": "Celery", "rq": "RQ", "dramatiq": "Dramatiq",
+            "docker": "Docker",
+            "dockerfile": "Docker",
+            "kubernetes": "Kubernetes",
+            "k8s": "Kubernetes",
+            "github-actions": "GitHub Actions",
+            "gitlab-ci": "GitLab CI",
+            "jenkins": "Jenkins",
+            "terraform": "Terraform",
+            "ansible": "Ansible",
+            "prometheus": "Prometheus",
+            "grafana": "Grafana",
+            "elasticsearch": "Elasticsearch",
+            "celery": "Celery",
+            "rq": "RQ",
+            "dramatiq": "Dramatiq",
         }
-
-        for imp in all_imports:
-            for key, tool in tool_indicators.items():
-                if key in imp.lower():
-                    if tool not in tech_stack["tools"]:
-                        tech_stack["tools"].append(tool)
+        tech_stack["tools"] = self._match_indicators(candidates, tool_indicators)
 
         # Testing
         test_indicators = {
-            "pytest": "pytest", "unittest": "unittest", "nose": "nose",
-            "jest": "Jest", "vitest": "Vitest", "mocha": "Mocha",
-            "cypress": "Cypress", "playwright": "Playwright",
-            "selenium": "Selenium", "robotframework": "Robot Framework",
+            "pytest": "pytest",
+            "unittest": "unittest",
+            "nose": "nose",
+            "jest": "Jest",
+            "vitest": "Vitest",
+            "mocha": "Mocha",
+            "cypress": "Cypress",
+            "playwright": "Playwright",
+            "selenium": "Selenium",
+            "robotframework": "Robot Framework",
         }
-
-        for imp in all_imports:
-            for key, test in test_indicators.items():
-                if key in imp.lower():
-                    if test not in tech_stack["testing"]:
-                        tech_stack["testing"].append(test)
-
-        for dep_file in self.scan_result.dependency_files:
-            for dep_name in dep_file.dependencies:
-                for key, test in test_indicators.items():
-                    if key in dep_name.lower():
-                        if test not in tech_stack["testing"]:
-                            tech_stack["testing"].append(test)
+        tech_stack["testing"] = self._match_indicators(candidates, test_indicators)
 
         # Remove empty categories
         return {k: v for k, v in tech_stack.items() if v}
 
+    @staticmethod
+    def _match_indicators(candidates: set[str], indicators: dict[str, str]) -> list[str]:
+        """Return indicator values whose key appears (case-insensitive) in any candidate."""
+        lowered = {c.lower() for c in candidates}
+        found: list[str] = []
+        for key, value in indicators.items():
+            if any(key in item for item in lowered) and value not in found:
+                found.append(value)
+        return found
+
     def _calculate_complexity(self) -> float:
-        """Calculate a rough complexity score (0-100)."""
+        """Calculate a rough complexity score (0-100).
+
+        Weights files, lines of code, and a real count of classes/functions
+        extracted from the scanned Python sources (replacing the earlier
+        placeholder that used len(files) as the class count).
+        """
         total_files = self.scan_result.total_files
         total_lines = self.scan_result.total_lines
-        total_classes = len(self.scan_result.files)  # Placeholder
+        total_classes = 0
+        total_functions = 0
+        for file_info in self.files:
+            if file_info.extension == ".py" and file_info.content:
+                try:
+                    tree = ast.parse(file_info.content)
+                    for node in ast.walk(tree):
+                        if isinstance(node, ast.ClassDef):
+                            total_classes += 1
+                        elif isinstance(node, ast.FunctionDef):
+                            total_functions += 1
+                except SyntaxError:
+                    continue
 
         # Simple heuristic
-        score = min(100, (total_lines / 100) + (total_files / 2) + (total_classes / 5))
+        score = min(
+            100,
+            (total_lines / 100) + (total_files / 2) + (total_classes / 5) + (total_functions / 10),
+        )
         return round(score, 1)
 
     def _estimate_doc_coverage(self) -> float:
@@ -397,7 +464,9 @@ class CodebaseAnalyzer:
             if file_info.extension == ".py" and file_info.content:
                 total += 1
                 # Check for module docstring
-                if file_info.content.strip().startswith('"""') or file_info.content.strip().startswith("'''"):
+                if file_info.content.strip().startswith(
+                    '"""'
+                ) or file_info.content.strip().startswith("'''"):
                     documented += 1
 
         # Check for README
@@ -419,7 +488,11 @@ class CodebaseAnalyzer:
         for file_info in self.files:
             if file_info.extension == ".py":
                 name = file_info.path.name
-                if name.startswith("test_") or name.endswith("_test.py") or "tests" in file_info.relative_path:
+                if (
+                    name.startswith("test_")
+                    or name.endswith("_test.py")
+                    or "tests" in file_info.relative_path
+                ):
                     test_files += 1
                 else:
                     source_files += 1
@@ -446,7 +519,11 @@ class CodebaseAnalyzer:
             elif self._is_config_file(file_info):
                 key_files.append(rel)
             # Main documentation
-            elif name.startswith("readme") or name.startswith("license") or name.startswith("contributing"):
+            elif (
+                name.startswith("readme")
+                or name.startswith("license")
+                or name.startswith("contributing")
+            ):
                 key_files.append(rel)
 
         return key_files[:20]  # Limit to top 20
