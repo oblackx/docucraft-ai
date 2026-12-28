@@ -2,6 +2,7 @@
 
 import textwrap
 from dataclasses import dataclass
+from shlex import quote
 
 from docucraft.analyzer import AnalysisResult, CodeStructure, ProjectMetadata
 from docucraft.llm import LLMResponse, get_provider
@@ -23,7 +24,13 @@ class GenerationContext:
 
 def _inclusion_list(template: str) -> str:
     """Return the numbered section list a README should include, per template."""
-    if template == "minimal":
+    if template == "quickstart":
+        items = [
+            "1. Title with badges (shields.io)",
+            "2. Installation",
+            "3. Usage with one runnable example",
+        ]
+    elif template == "minimal":
         items = [
             "1. Title with badges (shields.io)",
             "2. Brief description",
@@ -199,6 +206,8 @@ class ReadmeGenerator:
         meta = analysis.metadata
         structure = analysis.structure
 
+        if template == "quickstart":
+            return self._generate_quickstart(scan, analysis, meta, structure)
         if template == "minimal":
             return self._generate_minimal(scan, analysis, meta, structure)
         if template == "api":
@@ -399,6 +408,28 @@ class ReadmeGenerator:
             lines.append(f"**{meta.author}**")
         lines.append("")
         return lines
+
+    def _generate_quickstart(
+        self,
+        scan: ScanResult,
+        analysis: AnalysisResult,
+        meta: ProjectMetadata,
+        structure: CodeStructure,
+    ) -> str:
+        """Show installation and one usage example based on a detected entry point."""
+        lines = self._title_lines(scan, meta)
+        lines.extend(self._badge_lines(meta, scan))
+        lines.extend(self._installation_lines(scan))
+        lines.extend(["## Usage", ""])
+        for entry in structure.entry_points:
+            if entry.endswith((".py", ".js")):
+                runtime = "python" if entry.endswith(".py") else "node"
+                path = "./" + entry if entry.startswith("-") else entry
+                lines.extend(["```bash", f"{runtime} {quote(path)} --help", "```", ""])
+                break
+        else:
+            lines.extend(["See the documentation for usage instructions.", ""])
+        return "\n".join(lines)
 
     def _generate_minimal(
         self,
