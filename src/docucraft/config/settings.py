@@ -65,7 +65,6 @@ class ScannerSettings(BaseSettings):
             "*.dll",
             "*.exe",
             "*.bin",
-            "*.lock",
             # Secret / credential files must never be scanned or sent to an LLM.
             ".env",
             "*.env",
