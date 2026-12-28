@@ -156,6 +156,9 @@ class CodebaseScanner:
 
     def _is_supported_extension(self, file_name: str) -> bool:
         """Check if a file has a supported extension."""
+        # Accept these exact names without admitting unrelated .lock or .sum files.
+        if file_name.lower() in {"cargo.lock", "go.sum"}:
+            return True
         for ext in self.scanner_settings.supported_extensions:
             if file_name.endswith(ext):
                 return True
@@ -225,6 +228,10 @@ class CodebaseScanner:
                 )
             elif dep_type == "composer":
                 self._parse_json_dependencies(content, deps, ("require", "require-dev"))
+            elif dep_file.path.name.lower() == "cargo.lock":
+                self._parse_cargo_lock_dependencies(content, deps)
+            elif dep_file.path.name.lower() == "go.sum":
+                self._parse_go_sum_dependencies(content, deps)
             elif dep_type == "cargo":
                 self._parse_cargo_dependencies(content, deps)
         except Exception:
@@ -283,6 +290,28 @@ class CodebaseScanner:
                     deps[name] = spec
                 elif isinstance(spec, dict) and "version" in spec:
                     deps[name] = spec["version"]
+
+    @staticmethod
+    def _parse_cargo_lock_dependencies(content: str, deps: dict[str, str]) -> None:
+        """Keep every recorded version when multiple packages share a name."""
+        versions: dict[str, set[str]] = {}
+        for package in tomllib.loads(content).get("package", []):
+            if not isinstance(package, dict):
+                continue
+            name, version = package.get("name"), package.get("version")
+            if isinstance(name, str) and isinstance(version, str):
+                versions.setdefault(name, set()).add(version)
+        deps.update({name: ", ".join(sorted(values)) for name, values in versions.items()})
+
+    @staticmethod
+    def _parse_go_sum_dependencies(content: str, deps: dict[str, str]) -> None:
+        """Collect recorded module versions, combining archive and go.mod entries."""
+        versions: dict[str, set[str]] = {}
+        for line in content.splitlines():
+            match line.split():
+                case [name, version, checksum] if version.startswith("v") and ":" in checksum:
+                    versions.setdefault(name, set()).add(version.removesuffix("/go.mod"))
+        deps.update({name: ", ".join(sorted(values)) for name, values in versions.items()})
 
     def scan(self, *, exclude: tuple[str, ...] = ()) -> ScanResult:
         """Scan the codebase and return a ScanResult."""
