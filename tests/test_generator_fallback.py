@@ -77,6 +77,42 @@ def test_fallback_minimal(tmp_path: Path) -> None:
     assert "Table of Contents" not in readme
 
 
+def test_quickstart_uses_one_entry_point_and_detected_installer(tmp_path: Path) -> None:
+    ctx = _build_context(tmp_path, "quickstart")
+    ctx.scan_result.files[0].relative_path = "requirements.txt"
+    ctx.analysis.structure.entry_points = ["tools/run demo.py", "second.py"]
+    generator = ReadmeGenerator(ctx)
+    readme = generator._generate_fallback(ctx.template)
+
+    assert readme.startswith("# pkg\n")
+    assert "![License]" in readme
+    assert "pip install -r requirements.txt" in readme
+    assert "python 'tools/run demo.py' --help" in readme
+    assert "second.py" not in readme
+    assert [line for line in readme.splitlines() if line.startswith("## ")] == [
+        "## Installation",
+        "## Usage",
+    ]
+
+
+def test_quickstart_selects_a_supported_entry_point(tmp_path: Path) -> None:
+    ctx = _build_context(tmp_path, "quickstart")
+    ctx.analysis.structure.entry_points = ["index.ts", "app.js", "main.py"]
+    readme = ReadmeGenerator(ctx)._generate_fallback(ctx.template)
+    assert "node app.js --help" in readme
+    assert "index.ts" not in readme
+    assert "main.py" not in readme
+
+
+def test_quickstart_does_not_invent_an_entry_point(tmp_path: Path) -> None:
+    ctx = _build_context(tmp_path, "quickstart")
+    ctx.analysis.structure.entry_points = []
+    readme = ReadmeGenerator(ctx)._generate_fallback(ctx.template)
+    assert "See the documentation for usage instructions." in readme
+    assert "--help" not in readme
+    assert "## Project Structure" not in readme
+
+
 def test_fallback_api(tmp_path: Path) -> None:
     ctx = _build_context(tmp_path, "api")
     readme = ReadmeGenerator(ctx)._generate_fallback("api")

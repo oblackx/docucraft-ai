@@ -17,7 +17,7 @@
 - **📊 Project Metrics** – Complexity scoring, documentation coverage, test coverage estimates
 - **⚡ CLI Interface** – Built with Typer & Rich for beautiful terminal experience
 - **🔧 Configurable** – Customize via `.docucraft.toml`, environment variables, or CLI flags
-- **🏗 Template System** – Comprehensive, minimal, and API-focused templates
+- **🏗 Template System** – Comprehensive, minimal, quickstart, and API-focused templates
 
 ---
 
@@ -53,6 +53,9 @@ docucraft generate
 
 # Specify target directory
 docucraft generate /path/to/project
+
+# Include a title, badges, installation and one usage example
+docucraft generate --template quickstart
 
 # Use specific provider/model
 docucraft generate -p openai -m gpt-4o-mini
