@@ -313,7 +313,7 @@ class CodebaseScanner:
                     versions.setdefault(name, set()).add(version.removesuffix("/go.mod"))
         deps.update({name: ", ".join(sorted(values)) for name, values in versions.items()})
 
-    def scan(self) -> ScanResult:
+    def scan(self, *, exclude: tuple[str, ...] = ()) -> ScanResult:
         """Scan the codebase and return a ScanResult."""
         result = ScanResult(project_root=self.root_path)
         dirs_to_show: list[str] = []
@@ -322,17 +322,21 @@ class CodebaseScanner:
         total_bytes = 0
 
         for root, dirs, files in os.walk(self.root_path):
-            # Filter out excluded directories in-place
-            dirs[:] = [d for d in dirs if not self._should_exclude_dir(d)]
-
-            # Build relative path for directory structure
             rel_root = Path(root).relative_to(self.root_path)
+            # Prune directories before os.walk descends into them.
+            dirs[:] = [
+                d
+                for d in dirs
+                if not self._should_exclude_dir(d) and not _matches_exclude(rel_root, d, exclude)
+            ]
             if rel_root != Path():
                 depth = len(rel_root.parts)
                 indent = "  " * depth
                 dirs_to_show.append(f"{indent}{rel_root.name}/")
 
             for file_name in files:
+                if _matches_exclude(rel_root, file_name, exclude):
+                    continue
                 # Enforce aggregate caps so monorepos cannot OOM the scanner.
                 if len(result.files) >= max_files or total_bytes >= max_bytes:
                     result.truncated = True
@@ -410,7 +414,14 @@ class CodebaseScanner:
         return True, total_bytes
 
 
-def scan_codebase(root_path: Path | None = None) -> ScanResult:
+def _matches_exclude(directory: Path, name: str, patterns: tuple[str, ...]) -> bool:
+    return any(
+        fnmatch.fnmatch((directory / name).as_posix() if "/" in pattern else name, pattern)
+        for pattern in patterns
+    )
+
+
+def scan_codebase(root_path: Path | None = None, *, exclude: tuple[str, ...] = ()) -> ScanResult:
     """Convenience function to scan a codebase."""
     scanner = CodebaseScanner(root_path)
-    return scanner.scan()
+    return scanner.scan(exclude=exclude)
