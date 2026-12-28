@@ -103,7 +103,9 @@ def generate(  # noqa: PLR0913, PLR0917 (Typer CLI surface: many legitimate opti
     ] = None,
     template: Annotated[
         str | None,
-        typer.Option("--template", "-t", help="README template: comprehensive, minimal, api"),
+        typer.Option(
+            "--template", "-t", help="README template: comprehensive, minimal, quickstart, api"
+        ),
     ] = None,
     custom_instructions: Annotated[
         str | None,
@@ -124,11 +126,11 @@ def generate(  # noqa: PLR0913, PLR0917 (Typer CLI surface: many legitimate opti
         settings.llm.provider = provider  # type: ignore
     if model:
         settings.llm.model = model
-    if template:
-        settings.generator.template = template
 
     settings.project_root = path
     apply_toml_config(settings, path)
+    if template:
+        settings.generator.template = template
     output_file = output or (path / "README.md")
 
     # Contain the output file inside the project root: reject directory targets
@@ -484,7 +486,7 @@ def init(
     # ]
 
     [generator]
-    template = "comprehensive"  # comprehensive, minimal, api
+    template = "comprehensive"  # comprehensive, minimal, quickstart, api
     include_badges = true
     include_toc = true
     include_installation = true
