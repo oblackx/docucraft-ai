@@ -64,17 +64,14 @@ class CodebaseAnalyzer:
         # Extract metadata from config files
         result.metadata = self._extract_metadata()
 
-        # Analyze code structure
-        result.structure = self._analyze_structure()
+        # Count docstrings while walking each module for structure.
+        result.structure, result.documentation_coverage = self._analyze_structure()
 
         # Detect tech stack
         result.tech_stack = self._detect_tech_stack()
 
         # Calculate complexity
         result.complexity_score = self._calculate_complexity()
-
-        # Estimate documentation coverage
-        result.documentation_coverage = self._estimate_doc_coverage()
 
         # Estimate test coverage
         result.test_coverage_estimate = self._estimate_test_coverage()
@@ -190,9 +187,10 @@ class CodebaseAnalyzer:
         metadata.repository = package.get("repository")
         metadata.homepage = package.get("homepage")
 
-    def _analyze_structure(self) -> CodeStructure:
-        """Analyze code structure (classes, functions, imports, entry points)."""
+    def _analyze_structure(self) -> tuple[CodeStructure, float]:
+        """Analyze code structure and compute Python docstring coverage."""
         structure = CodeStructure()
+        documented = total = 0
 
         for file_info in self.files:
             if not file_info.content:
@@ -203,7 +201,9 @@ class CodebaseAnalyzer:
             # Track modules (Python files)
             if file_info.extension == ".py":
                 structure.modules.append(rel_path)
-                self._analyze_python_file(file_info, structure)
+                file_documented, file_total = self._analyze_python_file(file_info, structure)
+                documented += file_documented
+                total += file_total
 
             # Track entry points
             if self._is_entry_point(file_info):
@@ -213,15 +213,23 @@ class CodebaseAnalyzer:
             if self._is_config_file(file_info):
                 structure.config_files.append(rel_path)
 
-        return structure
+        coverage = round(documented / total * 100, 1) if total else 0.0
+        return structure, coverage
 
-    def _analyze_python_file(self, file_info: FileInfo, structure: CodeStructure) -> None:
-        """Analyze a Python file for classes, functions, and imports."""
+    def _analyze_python_file(
+        self, file_info: FileInfo, structure: CodeStructure
+    ) -> tuple[int, int]:
+        """Collect structure and return the documented and total definition counts."""
+        documented = total = 0
         try:
             content = file_info.content or ""
             tree = ast.parse(content)
 
             for node in ast.walk(tree):
+                if isinstance(node, (ast.ClassDef, ast.FunctionDef, ast.AsyncFunctionDef)):
+                    total += 1
+                    documented += int(ast.get_docstring(node, clean=False) is not None)
+
                 if isinstance(node, ast.ClassDef):
                     structure.classes.append(f"{file_info.relative_path}:{node.name}")
                 elif isinstance(node, ast.FunctionDef):
@@ -235,6 +243,8 @@ class CodebaseAnalyzer:
 
         except SyntaxError:
             pass  # Skip files with syntax errors
+
+        return documented, total
 
     def _is_entry_point(self, file_info: FileInfo) -> bool:
         """Check if a file is likely an entry point."""
@@ -454,31 +464,6 @@ class CodebaseAnalyzer:
             (total_lines / 100) + (total_files / 2) + (total_classes / 5) + (total_functions / 10),
         )
         return round(score, 1)
-
-    def _estimate_doc_coverage(self) -> float:
-        """Estimate documentation coverage based on docstrings and README."""
-        documented = 0
-        total = 0
-
-        for file_info in self.files:
-            if file_info.extension == ".py" and file_info.content:
-                total += 1
-                # Check for module docstring
-                if file_info.content.strip().startswith(
-                    '"""'
-                ) or file_info.content.strip().startswith("'''"):
-                    documented += 1
-
-        # Check for README
-        has_readme = any(f.path.name.upper().startswith("README") for f in self.files)
-        if has_readme:
-            documented += 1
-            total += 1
-
-        if total == 0:
-            return 0.0
-
-        return round((documented / total) * 100, 1)
 
     def _estimate_test_coverage(self) -> float:
         """Estimate test coverage based on test file presence."""
